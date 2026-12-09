@@ -2,11 +2,15 @@
 
 > Raga-aware transcription: find the Sa and the thaat, lift the sung line out of the mix, keep the meend and the kan, play it back on a piano. MIT licensed.
 
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![python](https://img.shields.io/badge/audio-CREPE_%2B_Demucs-blue)](backend/) [![piano](https://img.shields.io/badge/piano-Tone.js-blue)](main.js)
 
 I play bansuri. The transcription tools I tried handle Western pop well and Indian film music badly: they hear the harmonium, flatten a glide into one note, and return MIDI that sounds like typing.
 
 So the method is the reverse of theirs: **separate the voice, trace f0 every 5 ms, decode notes from measured pitch, and only then name them against a thaat.**
+
+## Contents
+
+- [Output](#what-comes-out) · [Why naive fails](#why-the-naive-approach-fails) · [Pipeline](#how-it-works) · [Note event](#one-note-event) · [Run it](#run-it) · [Limits](#what-it-does-not-do) — 60-second version: **backend separates voice → traces pitch → decodes notes with cents kept; frontend plays Faithful (audit) vs Song-like (ornaments) on piano.**
 
 The played pitch is never snapped to the scale. A note's `midi` is `round(median(raw curve))`, and `raw_midi_float` and `cents_deviation` keep what the rounding discarded, so a singer who sits 40 cents flat stays visibly flat instead of being corrected.
 
