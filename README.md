@@ -4,13 +4,11 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Sargam Cafe** measures the sung line in Indian film and classical music, then plays it on a piano with the glides still in the score.
-
-I play bansuri. The transcription tools I tried handle Western pop and Indian film music badly: they hear the harmonium, flatten a glide into one note, and return MIDI that sounds like typing.
+I play bansuri. The transcription tools I tried handle Western pop well and Indian film music badly: they hear the harmonium, flatten a glide into one note, and return MIDI that sounds like typing.
 
 So the method is the reverse of theirs: **separate the voice, trace f0 every 5 ms, decode notes from measured pitch, and only then name them against a thaat.**
 
-Nothing is snapped to the scale. A note's `midi` is `round(median(raw curve))`, and `raw_midi_float` and `cents_deviation` keep what the rounding discarded, so a singer who sits 40 cents flat stays visibly flat instead of being corrected.
+The played pitch is never snapped to the scale. A note's `midi` is `round(median(raw curve))`, and `raw_midi_float` and `cents_deviation` keep what the rounding discarded, so a singer who sits 40 cents flat stays visibly flat instead of being corrected.
 
 ## What comes out
 
@@ -24,7 +22,7 @@ Nothing is snapped to the scale. A note's `midi` is `round(median(raw curve))`, 
 
 The contrast, field by field:
 
-| | A note-and-velocity transcriber | This repo |
+| dimension | A note-and-velocity transcriber | This repo |
 | --- | --- | --- |
 | pitch | nearest semitone or scale degree | median of the measured curve; cents kept |
 | ornament | one note, or a run of equal notes | `ornament` and `glide_to`, with the raw curve behind them |
@@ -36,39 +34,39 @@ The contrast, field by field:
 This is the order `backend/agent_runner.py` runs, not an idealised one. Chords are detected before the melody — the arranger needs both, and the melody does not need the chords.
 
 ```text
-audio ──POST /upload──▶ backend/uploads/<name>
-   │
-   ├─ 1  vocal_melody.py --pitch-classes-only
-   │       Demucs htdemucs ─▶ vocals.wav
-   │       cache: $TMPDIR/sargamking_stems/<name>-<sha256[:16]>/htdemucs/
-   │       CREPE full, 16 kHz, hop 80 (5 ms) ─▶ 12-bin duration histogram
-   │
-   ├─ 2  key_detection.py
-   │       HPSS ─▶ chroma_cqt ─▶ Krumhansl-Kessler at all 12 tonics
-   │       + histogram + bass + scale fit ─▶ root, thaat, margin
-   │
-   ├─ 3  chord_detection.py
-   │       2 s chroma windows; maj/min/dim/7th on 12 roots + thaat degrees
-   │       bass support, Viterbi 0.08 ─▶ left-hand voicing 36–48 / 48–60
-   │
-   ├─ 4  vocal_melody.py
-   │       Demucs stem (cache hit) ─▶ CREPE full, 5 ms ─▶ boundary decoder
-   │       onsets need ≥ 0.30 (weak); 0.7 st held 60/120 ms; 90 ms gaps bridged
-   │       ─▶ note list: median pitch, sargam label, ornament evidence
-   │       optional: opencode review, ≤ 16 sections, 6.0 s target, ≤ 10 at once
-   │
-   ├─ 5  pianist_v2/arranger.py     melody + bass + inner + fills
-   ├─ 6  pianist_v2/performance.py  phrase arch, ±80 ms clamp, pedal markers
-   │
-   └─ 7  main.py ──▶ __TRANSCRIPTION__ + __SOLO__ over ws://…/ws/agent
-              └──▶ main.js ──▶ Tone.Sampler piano in the browser
+audio --POST /upload--> backend/uploads/<name>
+   |
+   +- 1  vocal_melody.py --pitch-classes-only
+   |       Demucs htdemucs --> vocals.wav
+   |       cache: $TMPDIR/sargamking_stems/<name>-<sha256[:16]>/htdemucs/
+   |       CREPE full, 16 kHz, hop 80 (5 ms) --> 12-bin duration histogram
+   |
+   +- 2  key_detection.py
+   |       HPSS --> chroma_cqt --> Krumhansl-Kessler at all 12 tonics
+   |       + histogram + bass + scale fit --> root, thaat, margin
+   |
+   +- 3  chord_detection.py
+   |       2 s chroma windows; maj/min/dim/7th on 12 roots + thaat degrees
+   |       bass support, Viterbi 0.08 --> left-hand voicing 36-48 / 48-60
+   |
+   +- 4  vocal_melody.py
+   |       Demucs stem (cache hit) --> CREPE full, 5 ms --> boundary decoder
+   |       onsets need >= 0.30 (weak); 0.7 st held 60/120 ms; 90 ms gaps bridged
+   |       --> note list: median pitch, sargam label, ornament evidence
+   |       optional: opencode review, <= 16 sections, 6.0 s target, <= 10 at once
+   |
+   +- 5  pianist_v2/arranger.py     melody + bass + inner + fills
+   +- 6  pianist_v2/performance.py  phrase arch, +/-80 ms clamp, pedal markers
+   |
+   +- 7  main.py --> __TRANSCRIPTION__ + __SOLO__ over ws://.../ws/agent
+              +--> main.js --> Tone.Sampler piano in the browser
 ```
 
-Each DSP stage is a separate process under `backend/venv/bin/python3` that prints one JSON object. If a stage fails it returns `null`; the melody path tries ROSVOT first, then CREPE, then Basic-Pitch, then chroma. Demucs is the slow stage, so its cache key is the file's SHA-256, not the filename: two uploads both called `song.mp3` cannot share a voice. Separation retries once with a shorter segment, then falls back to the mono mix and reports `source_separation: "mixture_fallback"`.
+Each DSP stage is a separate process under `backend/venv/bin/python3` that prints one JSON object. If a stage fails it comes back empty, and the melody path tries ROSVOT first, then CREPE, then Basic-Pitch, then chroma. Demucs is the slow stage, so its cache key is the file's SHA-256, not the filename: two uploads both called `song.mp3` cannot share a voice. Separation retries once with a shorter segment, then falls back to the mono mix and reports `source_separation: "mixture_fallback"`.
 
 Key confidence is the margin over the runner-up, `0.5 + 3 × margin` clipped to `[0, 1]` — a winner's lead, not a probability. Above `0.65` the LLM key agent is skipped.
 
-The optional section review runs after the note list and is capped at `MAX_SECTIONS = 16`, aimed at `TARGET_SECTION_LEN = 6.0` s each, with `MAX_CONCURRENCY = 10` at a time. It validates a score that already exists; it does not transcribe, and it fails softly. The command in **Run it** turns it off.
+The optional section review runs after the note list and is capped at `MAX_SECTIONS = 16`, aimed at `TARGET_SECTION_LEN = 6.0` s each, with `MAX_CONCURRENCY = 10` at a time. It reviews a score that already exists; it does not transcribe, and it fails softly. The command in **Run it** turns it off.
 
 ## One note event
 
@@ -93,7 +91,7 @@ The optional section review runs after the note list and is capped at `MAX_SECTI
 
 The melody can be rendered two ways: how much should the piano believe what the tracker inferred?
 
-| | `Faithful` | `Song-like` |
+| aspect | `Faithful` | `Song-like` |
 | --- | --- | --- |
 | what plays | one piano event per decoded note | the score after held-note collapse and short `kan` grace attachment |
 | timing | measured score plus the fixed phrase arch; browser rubato at 25% | the same score; browser rubato at 100% with a longer cadence breath |
@@ -160,7 +158,7 @@ python evaluation/strict_sequence.py reference.json estimate.json
 python evaluation/gate_v2.py --reference reference.json --estimate estimate.json
 ```
 
-`benchmark.py` reports onset F1, note F1 with and without offsets, octave-error rate and note-count ratio through `mir_eval`. `strict_sequence.py` is the one to trust: it aligns the whole sequence and reports missing and extra events, so it cannot hide an omission by picking a favourable window the way `validate_phrases.py` can. Fill a template from `evaluation/annotations/` and validate it before quoting any number from this repo.
+`benchmark.py` reports onset F1, note F1 with and without offsets, and octave-error rate through `mir_eval`, plus a note-count ratio. `strict_sequence.py` is the one to trust: it aligns the whole sequence and reports missing and extra events, so it cannot hide an omission by picking a favourable window the way `validate_phrases.py` can. Fill a template from `evaluation/annotations/` and validate it before quoting any number from this repo.
 
 ## Licence
 
